@@ -1,0 +1,12 @@
+# Rust backend
+/backend/target
+/target
+
+# Web frontend
+/web/node_modules
+/web/dist
+/web/.vite
+
+# OS / Editor
+.DS_Store
+*.local
