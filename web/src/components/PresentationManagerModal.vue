@@ -50,10 +50,7 @@ const linkTargetFrames = computed(() => {
 })
 
 function syncPickerSelection(): void {
-  if (
-    !pickerViewId.value ||
-    !store.activeViews.value.some((v) => v.id === pickerViewId.value)
-  ) {
+  if (!pickerViewId.value || !store.activeViews.value.some((v) => v.id === pickerViewId.value)) {
     pickerViewId.value = store.activeViewId.value ?? store.activeViews.value[0]?.id ?? ''
   }
   const nodes = pickerNodes.value
@@ -76,6 +73,16 @@ watch(
       selectedPresId.value = store.activePresentations.value[0]?.id ?? null
     }
     syncPickerSelection()
+  }
+)
+
+// Undo/redo can remove the selected presentation; fall back to the first one.
+watch(
+  () => store.activePresentations.value.map((p) => p.id),
+  (ids) => {
+    if (selectedPresId.value && !ids.includes(selectedPresId.value)) {
+      selectedPresId.value = ids[0] ?? null
+    }
   }
 )
 
@@ -175,12 +182,12 @@ function close(): void {
       <div class="modal-card">
         <div class="modal-header">
           <div>
-            <h2 id="pres-modal-title">Apresentações do Projeto</h2>
+            <h2 id="pres-modal-title">Project Presentations</h2>
             <p class="subtitle">
-              Monte sequências de frames misturando blocos de qualquer View e linke uma apresentação à outra.
+              Build ordered frame sequences across any View and link one presentation to another.
             </p>
           </div>
-          <button type="button" class="close-btn" title="Fechar (Esc)" @click="close">×</button>
+          <button type="button" class="close-btn" title="Close (Esc)" @click="close">×</button>
         </div>
 
         <div class="modal-body">
@@ -191,10 +198,10 @@ function close(): void {
                 v-model="newPresName"
                 type="text"
                 class="input"
-                placeholder="Nova apresentação..."
+                placeholder="New presentation..."
                 maxlength="48"
               />
-              <button type="submit" class="btn-add" title="Criar apresentação">+</button>
+              <button type="submit" class="btn-add" title="Create presentation">+</button>
             </form>
 
             <div v-if="store.activePresentations.value.length > 0" class="pres-list">
@@ -212,7 +219,7 @@ function close(): void {
                 <button
                   type="button"
                   class="icon-btn danger"
-                  title="Remover apresentação"
+                  title="Delete presentation"
                   @click.stop="handleRemovePresentation(pres.id)"
                 >
                   ×
@@ -221,7 +228,7 @@ function close(): void {
             </div>
 
             <p v-else class="empty-hint">
-              Crie sua primeira apresentação acima para montar a ordem dos frames.
+              Create your first presentation above to assemble your frame sequence.
             </p>
           </aside>
 
@@ -233,7 +240,7 @@ function close(): void {
                   :value="selectedPres.name"
                   type="text"
                   class="title-input"
-                  aria-label="Nome da apresentação"
+                  aria-label="Presentation name"
                   @change="
                     store.renamePresentation(
                       selectedPres.id,
@@ -247,7 +254,7 @@ function close(): void {
                   :disabled="selectedPres.frames.length === 0"
                   @click="store.startPresentation(selectedPres.id, 0)"
                 >
-                  ▶ Apresentar
+                  ▶ Present
                 </button>
               </div>
 
@@ -260,9 +267,9 @@ function close(): void {
                 </select>
 
                 <select v-model="pickerNodeId" class="select" :disabled="pickerNodes.length === 0">
-                  <option v-if="pickerNodes.length === 0" value="">Sem blocos nessa view</option>
+                  <option v-if="pickerNodes.length === 0" value="">No nodes in this view</option>
                   <option v-for="n in pickerNodes" :key="n.id" :value="n.id">
-                    {{ n.kind === 'decision' ? '◆' : '▭' }} {{ n.text || 'Sem título' }}
+                    {{ n.kind === 'decision' ? '◆' : '▭' }} {{ n.text || 'Untitled' }}
                   </option>
                 </select>
 
@@ -279,20 +286,16 @@ function close(): void {
                   type="button"
                   class="btn-secondary"
                   :disabled="pickerNodes.length === 0"
-                  title="Adicionar todos os blocos desta View na ordem do fluxo"
+                  title="Add all nodes from this View in flow order"
                   @click="handleAddAllFromView"
                 >
-                  + Todos da View
+                  + All in View
                 </button>
               </div>
 
               <!-- Ordered frames list -->
               <div v-if="enrichedFrames.length > 0" class="frames-list">
-                <div
-                  v-for="item in enrichedFrames"
-                  :key="item.frame.id"
-                  class="frame-card"
-                >
+                <div v-for="item in enrichedFrames" :key="item.frame.id" class="frame-card">
                   <div class="frame-row">
                     <span class="frame-num">#{{ item.index + 1 }}</span>
                     <span class="kind-pill" :class="item.info.nodeKind">
@@ -312,9 +315,10 @@ function close(): void {
                         type="button"
                         class="icon-btn"
                         :class="{
-                          active: editingLinkFrameId === item.frame.id || Boolean(item.frame.linkTo),
+                          active:
+                            editingLinkFrameId === item.frame.id || Boolean(item.frame.linkTo),
                         }"
-                        title="Linkar este frame a outra apresentação"
+                        title="Link this frame to another presentation"
                         @click="openFrameLinkEditor(item.frame.id)"
                       >
                         ↗
@@ -323,13 +327,9 @@ function close(): void {
                         type="button"
                         class="icon-btn"
                         :disabled="item.index === 0"
-                        title="Mover para cima"
+                        title="Move up"
                         @click="
-                          store.movePresentationFrame(
-                            selectedPres.id,
-                            item.index,
-                            item.index - 1
-                          )
+                          store.movePresentationFrame(selectedPres.id, item.index, item.index - 1)
                         "
                       >
                         ↑
@@ -338,13 +338,9 @@ function close(): void {
                         type="button"
                         class="icon-btn"
                         :disabled="item.index === enrichedFrames.length - 1"
-                        title="Mover para baixo"
+                        title="Move down"
                         @click="
-                          store.movePresentationFrame(
-                            selectedPres.id,
-                            item.index,
-                            item.index + 1
-                          )
+                          store.movePresentationFrame(selectedPres.id, item.index, item.index + 1)
                         "
                       >
                         ↓
@@ -352,7 +348,7 @@ function close(): void {
                       <button
                         type="button"
                         class="icon-btn danger"
-                        title="Remover frame"
+                        title="Remove frame"
                         @click="store.removeFrameFromPresentation(selectedPres.id, item.frame.id)"
                       >
                         ×
@@ -362,7 +358,7 @@ function close(): void {
 
                   <!-- Inline cross-presentation link editor -->
                   <div v-if="editingLinkFrameId === item.frame.id" class="link-editor">
-                    <span class="link-label">Ir para apresentação:</span>
+                    <span class="link-label">Jump to presentation:</span>
                     <select v-model="linkTargetPresId" class="select small">
                       <option
                         v-for="p in store.activePresentations.value"
@@ -378,12 +374,8 @@ function close(): void {
                       class="select small"
                       :disabled="linkTargetFrames.length === 0"
                     >
-                      <option v-if="linkTargetFrames.length === 0" value="">Sem frames</option>
-                      <option
-                        v-for="tf in linkTargetFrames"
-                        :key="tf.id"
-                        :value="tf.id"
-                      >
+                      <option v-if="linkTargetFrames.length === 0" value="">No frames</option>
+                      <option v-for="tf in linkTargetFrames" :key="tf.id" :value="tf.id">
                         Frame #{{ tf.index + 1 }} — {{ tf.info.nodeText }}
                       </option>
                     </select>
@@ -394,7 +386,7 @@ function close(): void {
                       class="btn-link-clear"
                       @click="clearFrameLink(item.frame.id)"
                     >
-                      Limpar
+                      Clear
                     </button>
                     <button
                       type="button"
@@ -402,20 +394,20 @@ function close(): void {
                       :disabled="!linkTargetFrameId"
                       @click="saveFrameLink(item.frame.id)"
                     >
-                      Salvar
+                      Save
                     </button>
                   </div>
                 </div>
               </div>
 
               <div v-else class="empty-frames">
-                Nenhum frame ainda. Selecione uma View e um bloco acima e clique em
-                <strong>+ Frame</strong> ou <strong>+ Todos da View</strong>.
+                No frames yet. Pick a View and node above and click
+                <strong>+ Frame</strong> or <strong>+ All in View</strong>.
               </div>
             </template>
 
             <div v-else class="empty-frames">
-              Selecione ou crie uma apresentação à esquerda para começar.
+              Select or create a presentation on the left to get started.
             </div>
           </section>
         </div>

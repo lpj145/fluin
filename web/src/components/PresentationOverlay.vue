@@ -38,8 +38,10 @@ const notesPopoverStyle = computed(() => {
 const totalSteps = computed(() => currentPres.value?.frames.length ?? 0)
 const stepNumber = computed(() => store.currentFrameIndex.value + 1)
 
-const linkedTarget = computed(() =>
-  store.resolvePresentationLink(currentFrame.value?.linkTo)
+const linkedTarget = computed(() => store.resolvePresentationLink(currentFrame.value?.linkTo))
+
+const hasReturnResume = computed(() =>
+  store.presentationReturnStack.value.some((e) => e.resumeFrameId !== null)
 )
 
 const lastReturn = computed(() => {
@@ -97,10 +99,10 @@ watch(
     () => store.autoplaySeconds.value,
     () => store.activePresentationId.value,
     () => store.currentFrameIndex.value,
-    () => store.viewTransition.value,
+    () => store.isPortalAnimating.value,
   ],
-  ([presenting, playing, _sec, _pres, _idx, transition]) => {
-    if (presenting && playing && !transition) {
+  ([presenting, playing, _sec, _pres, _idx, portalAnimating]) => {
+    if (presenting && playing && !portalAnimating) {
       startAutoplayLoop()
     } else {
       stopAutoplayLoop()
@@ -138,7 +140,7 @@ function onSpeedChange(event: Event): void {
           <select
             class="pres-select"
             :value="currentPres.id"
-            aria-label="Trocar apresentação"
+            aria-label="Switch presentation"
             @change="onPresentationChange"
           >
             <option
@@ -159,47 +161,27 @@ function onSpeedChange(event: Event): void {
             v-if="lastReturn"
             type="button"
             class="return-btn"
-            title="Voltar para a apresentação anterior (Backspace)"
+            title="Return to previous presentation (Backspace)"
             @click="store.returnFromPresentationJump()"
           >
-            ← Voltar para {{ lastReturn.presentationName }} #{{ lastReturn.frameNumber }}
+            ← Back to {{ lastReturn.presentationName }} #{{ lastReturn.callerFrameNumber }}
           </button>
         </div>
 
         <button
           type="button"
           class="exit-btn"
-          title="Sair da apresentação (Esc)"
+          title="Exit presentation (Esc)"
           @click="store.stopPresentation()"
         >
-          Sair <kbd>Esc</kbd>
+          Exit <kbd>Esc</kbd>
         </button>
       </div>
-
-      <!-- Portal transition veil when diving into / emerging from another View -->
-      <Transition name="portal">
-        <div
-          v-if="store.viewTransition.value"
-          class="portal-veil"
-          :class="[store.viewTransition.value.phase, store.viewTransition.value.direction]"
-        >
-          <div class="portal-banner">
-            <span class="portal-kicker">
-              {{
-                store.viewTransition.value.direction === 'in'
-                  ? 'Entrando na view'
-                  : 'Voltando para'
-              }}
-            </span>
-            <strong class="portal-view-name">{{ store.viewTransition.value.targetViewName }}</strong>
-          </div>
-        </div>
-      </Transition>
 
       <!-- Floating notes popover anchored right above the focused shape -->
       <Transition name="popover">
         <div
-          v-if="currentNode?.notes?.trim() && !store.viewTransition.value"
+          v-if="currentNode?.notes?.trim() && !store.isPortalAnimating.value"
           :key="currentNode.id"
           class="notes-popover"
           :style="notesPopoverStyle"
@@ -218,11 +200,11 @@ function onSpeedChange(event: Event): void {
           v-if="linkedTarget && currentFrame?.linkTo"
           type="button"
           class="portal-btn"
-          title="Ir para a apresentação linkada (Enter)"
+          title="Jump to linked presentation (Enter)"
           @click="store.jumpToPresentationLink(currentFrame.linkTo)"
         >
           <span>
-            ↗ Ir para <strong>{{ linkedTarget.presentation.name }}</strong> · Frame #{{
+            ↗ Go to <strong>{{ linkedTarget.presentation.name }}</strong> · Frame #{{
               linkedTarget.frameIndex + 1
             }}
             ({{ linkedTarget.frameLabel }})
@@ -245,7 +227,7 @@ function onSpeedChange(event: Event): void {
               :disabled="stepNumber <= 1 && !lastReturn"
               @click="store.presentPrev()"
             >
-              ← Anterior
+              ← Prev
             </button>
 
             <span class="step-counter">
@@ -255,10 +237,16 @@ function onSpeedChange(event: Event): void {
             <button
               type="button"
               class="nav-btn primary"
-              :disabled="stepNumber >= totalSteps && !linkedTarget"
+              :disabled="stepNumber >= totalSteps && !linkedTarget && !hasReturnResume"
               @click="store.presentNext()"
             >
-              {{ stepNumber >= totalSteps && linkedTarget ? 'Continuar ↗' : 'Próximo →' }}
+              {{
+                linkedTarget
+                  ? 'Dive in ↘'
+                  : stepNumber >= totalSteps && hasReturnResume
+                    ? 'Back to flow ↖'
+                    : 'Next →'
+              }}
             </button>
 
             <div class="bar-divider" />
@@ -267,7 +255,7 @@ function onSpeedChange(event: Event): void {
               type="button"
               class="nav-btn autoplay-btn"
               :class="{ active: store.isAutoPlaying.value }"
-              title="Ligar/pausar autoplay (A)"
+              title="Toggle autoplay (A)"
               @click="store.toggleAutoPlay()"
             >
               <svg v-if="!store.isAutoPlaying.value" viewBox="0 0 24 24" class="mini-icon">
@@ -277,13 +265,13 @@ function onSpeedChange(event: Event): void {
                 <rect x="6" y="4" width="4" height="16" rx="1" />
                 <rect x="14" y="4" width="4" height="16" rx="1" />
               </svg>
-              <span>{{ store.isAutoPlaying.value ? 'Pausar' : 'Autoplay' }}</span>
+              <span>{{ store.isAutoPlaying.value ? 'Pause' : 'Autoplay' }}</span>
             </button>
 
             <select
               class="speed-select"
               :value="store.autoplaySeconds.value"
-              title="Tempo por bloco no autoplay"
+              title="Seconds per frame during autoplay"
               @change="onSpeedChange"
             >
               <option :value="2">2s</option>
@@ -423,79 +411,6 @@ function onSpeedChange(event: Event): void {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-}
-
-.portal-veil {
-  position: fixed;
-  inset: 0;
-  z-index: 35;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(
-    circle at center,
-    rgba(56, 189, 248, 0.16) 0%,
-    rgba(15, 23, 42, 0.88) 48%,
-    rgba(8, 11, 18, 0.96) 100%
-  );
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  transition: opacity 0.28s ease;
-}
-
-.portal-veil.diving {
-  opacity: 1;
-}
-
-.portal-veil.emerging {
-  opacity: 0;
-}
-
-.portal-banner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 16px 28px;
-  border-radius: 18px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  box-shadow: 0 0 42px rgba(167, 139, 250, 0.25);
-  transform: scale(1);
-  transition: transform 0.28s ease;
-}
-
-.portal-veil.emerging .portal-banner {
-  transform: scale(1.14);
-}
-
-.portal-kicker {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: #a78bfa;
-}
-
-.portal-view-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: #f8fafc;
-  letter-spacing: 0.01em;
-}
-
-.portal-enter-active {
-  transition: opacity 0.24s ease;
-}
-
-.portal-leave-active {
-  transition: opacity 0.24s ease;
-}
-
-.portal-enter-from,
-.portal-leave-to {
-  opacity: 0;
 }
 
 .notes-popover {
@@ -682,7 +597,9 @@ function onSpeedChange(event: Event): void {
 .fade-leave-active,
 .popover-enter-active,
 .popover-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
 }
 
 .fade-enter-from,

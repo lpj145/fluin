@@ -4,25 +4,32 @@ import { useProjectsStore } from '../composables/useProjectsStore'
 const store = useProjectsStore()
 
 const shortcuts = [
-  { keys: ['R'], description: 'Ativar ferramenta Ideia (clique no canvas para posicionar)' },
-  { keys: ['D'], description: 'Ativar ferramenta Decisão (clique no canvas para posicionar)' },
-  { keys: ['T'], description: 'Trocar tipo do bloco selecionado (Ideia ↔ Decisão)' },
-  { keys: ['Ctrl', 'Setas'], description: 'Criar e conectar nova Ideia na direção da seta' },
-  { keys: ['Ctrl', 'Shift', 'Setas'], description: 'Criar e conectar nova Decisão na direção da seta' },
-  { keys: ['Alt', 'Setas'], description: 'Navegar entre os blocos na direção da seta' },
-  { keys: ['Ctrl', 'Z'], description: 'Desfazer (Undo)' },
-  { keys: ['Ctrl', 'Shift', 'Z'], description: 'Refazer (Redo) — ou Ctrl + Y' },
-  { keys: ['Duplo clique', 'Enter'], description: 'Editar texto do bloco selecionado' },
-  { keys: ['Duplo clique na seta'], description: 'Alternar ramo de decisão entre Sim e Não' },
-  { keys: ['Shift', 'Arrastar'], description: 'Conectar blocos (ou arraste das bolinhas)' },
-  { keys: ['Delete', 'Backspace'], description: 'Remover bloco ou conexão selecionada' },
-  { keys: ['P'], description: 'Abrir gerenciador de Apresentações' },
-  { keys: ['← / →', 'Espaço'], description: 'Navegar entre frames durante a apresentação' },
-  { keys: ['A'], description: 'Ligar ou pausar o Autoplay durante a apresentação' },
-  { keys: ['Enter', 'Backspace'], description: 'Abrir link de apresentação / Voltar à anterior' },
-  { keys: ['0'], description: 'Centralizar e enquadrar a visão' },
-  { keys: ['?'], description: 'Abrir ou fechar esta ajuda' },
-  { keys: ['Esc'], description: 'Cancelar ferramenta, edição, seleção ou fechar modal' },
+  { keys: ['R'], description: 'Select Idea tool (click on canvas to place)' },
+  { keys: ['D'], description: 'Select Decision tool (click on canvas to place)' },
+  { keys: ['T'], description: 'Switch selected node type (Idea ↔ Decision)' },
+  { keys: ['Ctrl', 'Arrows'], description: 'Create and connect a new Idea in arrow direction' },
+  {
+    keys: ['Ctrl', 'Shift', 'Arrows'],
+    description: 'Create and connect a new Decision in arrow direction',
+  },
+  { keys: ['Alt', 'Arrows'], description: 'Navigate between nodes in arrow direction' },
+  { keys: ['Ctrl', 'Z'], description: 'Undo' },
+  { keys: ['Ctrl', 'Shift', 'Z'], description: 'Redo — or Ctrl + Y' },
+  { keys: ['Double-click', 'Enter'], description: 'Edit text of selected node' },
+  { keys: ['Double-click edge'], description: 'Toggle bidirectional flow (↔) or Yes/No branch' },
+  { keys: ['B'], description: 'Toggle selected connection between → and ↔' },
+  { keys: ['Shift', 'Drag'], description: 'Connect nodes (or drag from edge handles)' },
+  { keys: ['Delete', 'Backspace'], description: 'Delete selected node or connection' },
+  { keys: ['P'], description: 'Open Presentations manager' },
+  { keys: ['← / →', 'Space'], description: 'Navigate frames during presentation' },
+  { keys: ['A'], description: 'Play or pause Autoplay during presentation' },
+  {
+    keys: ['Enter', 'Backspace'],
+    description: 'Dive into linked presentation / Return to previous',
+  },
+  { keys: ['0'], description: 'Center and fit view' },
+  { keys: ['?'], description: 'Open or close this help modal' },
+  { keys: ['Esc'], description: 'Cancel tool, editing, selection, or close modal' },
 ]
 
 function close(): void {
@@ -42,10 +49,8 @@ function close(): void {
     >
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="help-title">Atalhos do Fluin</h2>
-          <button type="button" class="close-btn" title="Fechar (Esc)" @click="close">
-            ×
-          </button>
+          <h2 id="help-title">Fluin Shortcuts</h2>
+          <button type="button" class="close-btn" title="Close (Esc)" @click="close">×</button>
         </div>
 
         <ul class="shortcut-list">
@@ -168,7 +173,9 @@ function close(): void {
 
 .modal-enter-active .modal-card,
 .modal-leave-active .modal-card {
-  transition: transform 0.16s ease, opacity 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    opacity 0.16s ease;
 }
 
 .modal-enter-from,

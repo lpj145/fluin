@@ -1,5 +1,8 @@
 export type NodeKind = 'idea' | 'decision'
 
+/** Spec progress. Absent means decided (the normal state). */
+export type NodeStatus = 'open' | 'implemented'
+
 export type PortSide = 'top' | 'right' | 'bottom' | 'left'
 
 export interface PresentationLink {
@@ -29,6 +32,8 @@ export interface FlowNode {
   text: string
   /** Optional extended notes shown on demand or during presentation */
   notes?: string
+  /** `open`: still to be discussed; `implemented`: done in code. Absent: decided. */
+  status?: NodeStatus
   x: number
   y: number
   width: number
@@ -41,6 +46,8 @@ export interface FlowEdge {
   target: string
   sourcePort?: PortSide
   targetPort?: PortSide
+  /** Two-way flow (renders arrowheads on both ends: A ↔ B) */
+  bidirectional?: boolean
   /** Binary decision outcome when source node is a decision */
   branch?: 'yes' | 'no'
 }

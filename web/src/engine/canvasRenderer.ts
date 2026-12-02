@@ -1,4 +1,4 @@
-import { runtimeEdgeProgress, runtimeNodeScales } from '../composables/useProjectsStore'
+import { runtimeEdgeProgress, runtimeNodeScales, runtimePortal } from '../store/runtime'
 import type { CameraState, FlowEdge, FlowNode, NodeKind, PortSide } from '../types/project'
 
 export interface RenderState {
@@ -16,6 +16,7 @@ export interface RenderState {
   editingNodeId: string | null
   isPresenting: boolean
   presentationNodeId: string | null
+  portalLabels: Record<string, string>
   placementPreview: {
     kind: NodeKind
     worldX: number
@@ -43,10 +44,7 @@ function getNodeScale(node: FlowNode): number {
   return runtimeNodeScales.get(node.id) ?? 1
 }
 
-export function getNodePortPosition(
-  node: FlowNode,
-  side: PortSide
-): { x: number; y: number } {
+export function getNodePortPosition(node: FlowNode, side: PortSide): { x: number; y: number } {
   const s = getNodeScale(node)
   const hw = (node.width * s) / 2
   const hh = (node.height * s) / 2
@@ -279,12 +277,33 @@ function wrapText(
   return finalLines
 }
 
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  size: number,
+  color: string
+): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(angle)
+  ctx.beginPath()
+  ctx.moveTo(0, 0)
+  ctx.lineTo(-size, -size * 0.55)
+  ctx.lineTo(-size * 0.7, 0)
+  ctx.lineTo(-size, size * 0.55)
+  ctx.closePath()
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.restore()
+}
+
 function drawEdge(
   ctx: CanvasRenderingContext2D,
   edge: FlowEdge,
   source: FlowNode,
   target: FlowNode,
-  time: number,
   isSelected: boolean,
   isHovered: boolean,
   dimmed: boolean
@@ -309,17 +328,14 @@ function drawEdge(
     ctx.beginPath()
     ctx.moveTo(sx, sy)
     ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty)
-    ctx.strokeStyle = isSelected
-      ? 'rgba(56, 189, 248, 0.42)'
-      : 'rgba(148, 163, 184, 0.25)'
+    ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 0.42)' : 'rgba(148, 163, 184, 0.25)'
     ctx.lineWidth = isSelected ? 7 : 5
     ctx.lineCap = 'round'
     ctx.stroke()
     ctx.restore()
   }
 
-  const branchColor =
-    edge.branch === 'yes' ? '#34d399' : edge.branch === 'no' ? '#fb7185' : null
+  const branchColor = edge.branch === 'yes' ? '#34d399' : edge.branch === 'no' ? '#fb7185' : null
 
   const startColor = branchColor ?? (source.kind === 'decision' ? '#fbbf24' : '#38bdf8')
   const endColor = branchColor ?? (target.kind === 'decision' ? '#fbbf24' : '#a78bfa')
@@ -351,55 +367,22 @@ function drawEdge(
   ctx.restore()
 
   if (progress >= 0.98) {
-    // Arrowhead at target port
-    const tan = tangentOnCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.98)
-    const angle = Math.atan2(tan.dy, tan.dx)
     const size = isSelected ? 9.5 : 8
 
-    ctx.save()
-    ctx.translate(tx, ty)
-    ctx.rotate(angle)
-    ctx.beginPath()
-    ctx.moveTo(0, 0)
-    ctx.lineTo(-size, -size * 0.55)
-    ctx.lineTo(-size * 0.7, 0)
-    ctx.lineTo(-size, size * 0.55)
-    ctx.closePath()
-    ctx.fillStyle = endColor
-    ctx.fill()
-    ctx.restore()
+    // Arrowhead at target port
+    const endTan = tangentOnCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.98)
+    drawArrowhead(ctx, tx, ty, Math.atan2(endTan.dy, endTan.dx), size, endColor)
 
-    // Subtle flowing light pulse (skip on dimmed edges to keep presentation calm & fast)
-    if (!dimmed) {
-      const hash = edge.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)
-      const speed = 0.28 + (hash % 4) * 0.035
-      const t = ((time * speed + (hash % 13) * 0.11) % 1 + 1) % 1
-      const pt = pointOnCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, t)
-
-      const pulseColor =
-        edge.branch === 'yes'
-          ? 'rgba(52, 211, 153, 0.75)'
-          : edge.branch === 'no'
-            ? 'rgba(251, 113, 133, 0.75)'
-            : 'rgba(56, 189, 248, 0.65)'
-
-      const pulse = ctx.createRadialGradient(pt.x, pt.y, 0.5, pt.x, pt.y, 8)
-      pulse.addColorStop(0, 'rgba(255, 255, 255, 0.95)')
-      pulse.addColorStop(0.45, pulseColor)
-      pulse.addColorStop(1, 'rgba(56, 189, 248, 0)')
-
-      ctx.save()
-      ctx.beginPath()
-      ctx.arc(pt.x, pt.y, 8, 0, Math.PI * 2)
-      ctx.fillStyle = pulse
-      ctx.fill()
-      ctx.restore()
+    // Second arrowhead at source port when bidirectional (A ↔ B)
+    if (edge.bidirectional) {
+      const startTan = tangentOnCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.02)
+      drawArrowhead(ctx, sx, sy, Math.atan2(-startTan.dy, -startTan.dx), size, startColor)
     }
 
-    // Binary decision badge ("Sim" / "Não") at curve midpoint
+    // Binary decision badge ("Yes" / "No") at curve midpoint
     if (edge.branch) {
       const mid = pointOnCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5)
-      const label = edge.branch === 'yes' ? 'Sim' : 'Não'
+      const label = edge.branch === 'yes' ? 'Yes' : 'No'
       const badgeColor = edge.branch === 'yes' ? '#34d399' : '#fb7185'
 
       ctx.save()
@@ -435,7 +418,8 @@ function drawNode(
   hoveredPortSide: PortSide | null,
   snapPortSide: PortSide | null,
   dimmed: boolean,
-  isFocusedPresentation: boolean
+  isFocusedPresentation: boolean,
+  portalLabel: string | undefined
 ): void {
   const s = getNodeScale(node)
   const w = node.width * s
@@ -445,10 +429,16 @@ function drawNode(
 
   const isDecision = node.kind === 'decision'
   const accent = isDecision ? '#fbbf24' : '#38bdf8'
+  const portal = runtimePortal.current
+  const isDiveTarget = Boolean(portal && !portal.swapped && portal.diveNodeId === node.id)
+  const diveFade = isDiveTarget
+    ? Math.max(0, 1 - Math.max(0, portal!.diveProgress - 0.28) / 0.62)
+    : 1
 
   ctx.save()
   if (dimmed) {
-    ctx.globalAlpha = 0.3
+    const extraDim = portal && !portal.swapped ? Math.max(0, 1 - portal.diveProgress * 1.4) : 1
+    ctx.globalAlpha *= 0.3 * extraDim
   }
 
   // Only apply expensive shadowBlur when active/highlighted/focused
@@ -488,8 +478,10 @@ function drawNode(
         : 'rgba(56, 189, 248, 0.55)'
   ctx.stroke()
 
-  if (!isEditing) {
-    const label = node.text.trim() || (isDecision ? 'Decisão?' : 'Nova ideia')
+  if (!isEditing && diveFade > 0.01) {
+    ctx.save()
+    ctx.globalAlpha *= diveFade
+    const label = node.text.trim() || (isDecision ? 'Decision?' : 'New idea')
     const font = `500 ${(11.5 * s).toFixed(1)}px Inter, system-ui, -apple-system, sans-serif`
     ctx.font = font
     ctx.fillStyle = node.text.trim() ? '#f1f5f9' : '#64748b'
@@ -504,10 +496,13 @@ function drawNode(
     for (let i = 0; i < lines.length; i++) {
       ctx.fillText(lines[i]!, node.x, startY + i * lineHeight)
     }
+    ctx.restore()
   }
 
   // Subtle note indicator dot when node has extended notes
-  if (node.notes?.trim()) {
+  if (node.notes?.trim() && diveFade > 0.05) {
+    ctx.save()
+    ctx.globalAlpha *= diveFade
     ctx.beginPath()
     if (isDecision) {
       ctx.arc(node.x, node.y - hh + 14, 3.2, 0, Math.PI * 2)
@@ -516,6 +511,56 @@ function drawNode(
     }
     ctx.fillStyle = '#a78bfa'
     ctx.fill()
+    ctx.restore()
+  }
+
+  // Spec status badge on the upper-left (the notes dot owns the upper-right / top vertex)
+  if (node.status && diveFade > 0.05) {
+    const isOpen = node.status === 'open'
+    const color = isOpen ? '#fb923c' : '#34d399'
+    const bx = isDecision ? node.x - hw * 0.5 : node.x - hw + 13
+    const by = isDecision ? node.y - hh * 0.5 : node.y - hh + 13
+    ctx.save()
+    ctx.globalAlpha *= diveFade
+    ctx.beginPath()
+    ctx.arc(bx, by, 7.5 * s, 0, Math.PI * 2)
+    ctx.fillStyle = '#0f172a'
+    ctx.fill()
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = color
+    ctx.stroke()
+    ctx.font = `700 ${(9.5 * s).toFixed(1)}px Inter, system-ui, -apple-system, sans-serif`
+    ctx.fillStyle = color
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(isOpen ? '?' : '✓', bx, by + 0.5)
+    ctx.restore()
+  }
+
+  // Subtle portal badge below blocks that dive into another View/Presentation
+  if (portalLabel && diveFade > 0.05) {
+    ctx.save()
+    ctx.globalAlpha *= diveFade
+    const badgeFont = '600 10px Inter, system-ui, -apple-system, sans-serif'
+    ctx.font = badgeFont
+    const badgeText = `↘ ${portalLabel}`
+    const tw = ctx.measureText(badgeText).width
+    const bw = Math.min(200, tw + 16)
+    const bh = 19
+    const by = node.y + hh + 13
+
+    roundRectPath(ctx, node.x - bw / 2, by - bh / 2, bw, bh, 9.5)
+    ctx.fillStyle = isFocusedPresentation ? 'rgba(76, 29, 149, 0.92)' : 'rgba(20, 18, 42, 0.88)'
+    ctx.fill()
+    ctx.lineWidth = isFocusedPresentation ? 1.4 : 1.1
+    ctx.strokeStyle = isFocusedPresentation ? '#c4b5fd' : 'rgba(167, 139, 250, 0.6)'
+    ctx.stroke()
+
+    ctx.fillStyle = '#ddd6fe'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(badgeText, node.x, by + 0.5, bw - 10)
+    ctx.restore()
   }
 
   // Connection ports on hover / selection / while connecting
@@ -546,9 +591,9 @@ function drawNode(
         ctx.textAlign = side === 'right' ? 'left' : 'center'
         ctx.textBaseline = 'middle'
         if (side === 'right') {
-          ctx.fillText('Sim', pt.x + 10, pt.y)
+          ctx.fillText('Yes', pt.x + 10, pt.y)
         } else {
-          ctx.fillText('Não', pt.x, pt.y + 14)
+          ctx.fillText('No', pt.x, pt.y + 14)
         }
       }
     }
@@ -589,7 +634,7 @@ function drawPlacementGhost(
   ctx.fillStyle = color
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(isDecision ? 'Clique para posicionar Decisão' : 'Clique para posicionar Ideia', worldX, worldY)
+  ctx.fillText(isDecision ? 'Click to place Decision' : 'Click to place Idea', worldX, worldY)
   ctx.restore()
 }
 
@@ -654,6 +699,9 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, state: RenderState):
 
   // 2. World transform
   ctx.save()
+  if (runtimePortal.current) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, runtimePortal.current.sceneAlpha))
+  }
   ctx.translate(width / 2, height / 2)
   ctx.scale(camera.zoom, camera.zoom)
   ctx.translate(-camera.x, -camera.y)
@@ -678,7 +726,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, state: RenderState):
       edge,
       source,
       target,
-      time,
       !state.isPresenting && edge.id === state.selectedEdgeId,
       !state.isPresenting && edge.id === state.hoveredEdgeId,
       dimmed
@@ -726,12 +773,8 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, state: RenderState):
   const isConnecting = !state.isPresenting && state.connectPreview !== null
 
   for (const node of ordered) {
-    const isFocusedPresentation =
-      state.isPresenting && node.id === state.presentationNodeId
-    const dimmed =
-      state.isPresenting &&
-      state.presentationNodeId !== null &&
-      !isFocusedPresentation
+    const isFocusedPresentation = state.isPresenting && node.id === state.presentationNodeId
+    const dimmed = state.isPresenting && state.presentationNodeId !== null && !isFocusedPresentation
 
     const isSelected = !state.isPresenting && node.id === state.selectedNodeId
     const isHovered = !state.isPresenting && node.id === state.hoveredNodeId
@@ -746,11 +789,33 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, state: RenderState):
       !state.isPresenting && node.id === state.editingNodeId,
       showPorts,
       state.hoveredPort?.nodeId === node.id ? state.hoveredPort.side : null,
-      isSnapNode ? state.connectPreview?.snapPort ?? null : null,
+      isSnapNode ? (state.connectPreview?.snapPort ?? null) : null,
       dimmed,
-      isFocusedPresentation
+      isFocusedPresentation,
+      state.portalLabels[node.id]
     )
   }
 
   ctx.restore()
+
+  // 7. Clean borderless floating context title in screen space during portal transitions
+  const portal = runtimePortal.current
+  if (portal && portal.titleAlpha > 0.01) {
+    ctx.save()
+    ctx.globalAlpha = Math.max(0, Math.min(1, portal.titleAlpha))
+    ctx.translate(width / 2, height / 2)
+    ctx.scale(portal.titleScale, portal.titleScale)
+
+    const kicker = portal.direction === 'in' ? 'ENTERING CONTEXT' : 'RETURNING TO CONTEXT'
+    ctx.font = '600 11px Inter, system-ui, -apple-system, sans-serif'
+    ctx.fillStyle = portal.direction === 'in' ? '#7dd3fc' : '#c4b5fd'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(kicker, 0, -18)
+
+    ctx.font = '700 26px Inter, system-ui, -apple-system, sans-serif'
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillText(portal.targetViewName, 0, 12)
+    ctx.restore()
+  }
 }

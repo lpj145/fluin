@@ -1,0 +1,110 @@
+[
+  {
+    "kind": "idea",
+    "text": "",
+    "width": 176,
+    "height": 74
+  },
+  {
+    "kind": "idea",
+    "text": "Nova ideia",
+    "width": 176,
+    "height": 74
+  },
+  {
+    "kind": "idea",
+    "text": "Decisão?",
+    "width": 176,
+    "height": 74
+  },
+  {
+    "kind": "idea",
+    "text": "Usuário é membro ativo da comunidade há mais de um ano?",
+    "width": 280,
+    "height": 84
+  },
+  {
+    "kind": "idea",
+    "text": "linha um\nlinha dois\nlinha três",
+    "width": 234,
+    "height": 104
+  },
+  {
+    "kind": "idea",
+    "text": "a\nb\nc\nd\ne",
+    "width": 176,
+    "height": 104
+  },
+  {
+    "kind": "idea",
+    "text": "Short",
+    "width": 176,
+    "height": 74
+  },
+  {
+    "kind": "idea",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "width": 280,
+    "height": 84
+  },
+  {
+    "kind": "idea",
+    "text": "Emoji 🚀 check",
+    "width": 176,
+    "height": 74
+  },
+  {
+    "kind": "decision",
+    "text": "",
+    "width": 168,
+    "height": 112
+  },
+  {
+    "kind": "decision",
+    "text": "Nova ideia",
+    "width": 170,
+    "height": 112
+  },
+  {
+    "kind": "decision",
+    "text": "Decisão?",
+    "width": 168,
+    "height": 112
+  },
+  {
+    "kind": "decision",
+    "text": "Usuário é membro ativo da comunidade há mais de um ano?",
+    "width": 256,
+    "height": 144
+  },
+  {
+    "kind": "decision",
+    "text": "linha um\nlinha dois\nlinha três",
+    "width": 238,
+    "height": 144
+  },
+  {
+    "kind": "decision",
+    "text": "a\nb\nc\nd\ne",
+    "width": 168,
+    "height": 144
+  },
+  {
+    "kind": "decision",
+    "text": "Short",
+    "width": 168,
+    "height": 112
+  },
+  {
+    "kind": "decision",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "width": 256,
+    "height": 144
+  },
+  {
+    "kind": "decision",
+    "text": "Emoji 🚀 check",
+    "width": 184,
+    "height": 122
+  }
+]

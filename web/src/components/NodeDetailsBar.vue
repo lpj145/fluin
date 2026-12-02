@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useProjectsStore } from '../composables/useProjectsStore'
+import type { NodeStatus } from '../types/project'
 
 const store = useProjectsStore()
 
@@ -10,6 +11,13 @@ let notesHistoryRecorded = false
 
 const node = computed(() => store.selectedNode.value)
 
+const STATUS_OPTIONS: { value: NodeStatus | null; label: string; title: string }[] = [
+  { value: null, label: 'Decided', title: 'Settled part of the spec' },
+  { value: 'open', label: 'Open', title: 'Still to be discussed; agents will not implement it' },
+  { value: 'implemented', label: 'Implemented', title: 'Already built' },
+]
+const edge = computed(() => store.selectedEdge.value)
+
 watch(
   () => node.value?.id,
   () => {
@@ -18,6 +26,16 @@ watch(
     notesDraft.value = node.value?.notes ?? ''
   },
   { immediate: true }
+)
+
+const notesRef = ref<HTMLTextAreaElement | null>(null)
+
+// Notes changed elsewhere (an agent, another browser): show them unless the user is typing.
+watch(
+  () => node.value?.notes,
+  (notes) => {
+    if (document.activeElement !== notesRef.value) notesDraft.value = notes ?? ''
+  }
 )
 
 function toggleNotes(): void {
@@ -49,18 +67,19 @@ function onNotesBlur(): void {
 
 <template>
   <Transition name="dock">
-    <div v-if="node && !store.isPresenting.value" class="details-dock">
+    <div v-if="(node || edge) && !store.isPresenting.value" class="details-dock">
       <Transition name="pop">
-        <div v-if="isNotesOpen" class="popover-card">
+        <div v-if="node && isNotesOpen" class="popover-card">
           <div class="popover-head">
-            <span>Notas / Detalhes (exibidos na apresentação)</span>
+            <span>Notes / Details (shown during presentation)</span>
             <button type="button" class="mini-close" @click="isNotesOpen = false">×</button>
           </div>
           <textarea
+            ref="notesRef"
             v-model="notesDraft"
             rows="3"
             class="notes-area"
-            placeholder="Escreva explicações, contexto ou pontos de fala para este bloco..."
+            placeholder="Write explanations, context, or speaker notes for this node..."
             @focus="onNotesFocus"
             @input="onNotesInput"
             @blur="onNotesBlur"
@@ -68,14 +87,15 @@ function onNotesBlur(): void {
         </div>
       </Transition>
 
-      <div class="action-pill">
+      <!-- Node actions -->
+      <div v-if="node" class="action-pill">
         <button
           type="button"
           class="pill-btn"
           :class="{ active: isNotesOpen, filled: Boolean(node.notes?.trim()) }"
           @click="toggleNotes"
         >
-          <span>Notas</span>
+          <span>Notes</span>
           <span v-if="node.notes?.trim()" class="dot" />
         </button>
 
@@ -84,11 +104,51 @@ function onNotesBlur(): void {
         <button
           type="button"
           class="pill-btn"
-          title="Alternar entre Ideia e Decisão (T)"
+          title="Switch between Idea and Decision (T)"
           @click="store.toggleNodeKind(node.id)"
         >
-          {{ node.kind === 'idea' ? 'Trocar para Decisão' : 'Trocar para Ideia' }}
+          {{ node.kind === 'idea' ? 'Switch to Decision' : 'Switch to Idea' }}
         </button>
+
+        <div class="pill-divider" />
+
+        <div class="status-group" role="group" aria-label="Spec status">
+          <button
+            v-for="opt in STATUS_OPTIONS"
+            :key="opt.label"
+            type="button"
+            class="pill-btn status-btn"
+            :class="[
+              `status-${opt.value ?? 'decided'}`,
+              { selected: (node.status ?? null) === opt.value },
+            ]"
+            :aria-pressed="(node.status ?? null) === opt.value"
+            :title="opt.title"
+            @click="store.setNodeStatus(node.id, opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Edge actions -->
+      <div v-else-if="edge" class="action-pill">
+        <button
+          type="button"
+          class="pill-btn"
+          :class="{ filled: Boolean(edge.bidirectional) }"
+          title="Toggle between one-way and bidirectional flow (B)"
+          @click="store.toggleEdgeBidirectional(edge.id)"
+        >
+          {{ edge.bidirectional ? '↔ Bidirectional Flow' : '→ Make Bidirectional (↔)' }}
+        </button>
+
+        <template v-if="edge.branch">
+          <div class="pill-divider" />
+          <button type="button" class="pill-btn" @click="store.toggleEdgeBranch(edge.id)">
+            Branch: {{ edge.branch === 'yes' ? 'Yes (switch to No)' : 'No (switch to Yes)' }}
+          </button>
+        </template>
       </div>
     </div>
   </Transition>
@@ -212,6 +272,29 @@ function onNotesBlur(): void {
   background: #a78bfa;
 }
 
+.status-group {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.status-btn.selected {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #f8fafc;
+}
+
+.status-btn.status-open.selected {
+  background: rgba(251, 146, 60, 0.16);
+  border-color: rgba(251, 146, 60, 0.5);
+  color: #fed7aa;
+}
+
+.status-btn.status-implemented.selected {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
 .pill-divider {
   width: 1px;
   height: 18px;
@@ -223,7 +306,9 @@ function onNotesBlur(): void {
 .dock-leave-active,
 .pop-enter-active,
 .pop-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
 }
 
 .dock-enter-from,

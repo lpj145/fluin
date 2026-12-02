@@ -4,7 +4,7 @@ export function computeNodeDimensions(
   kind: NodeKind,
   text: string
 ): { width: number; height: number } {
-  const clean = text.trim() || (kind === 'idea' ? 'Nova ideia' : 'Decisão?')
+  const clean = text.trim() || (kind === 'idea' ? 'New idea' : 'Decision?')
   const chars = clean.length
 
   if (kind === 'idea') {

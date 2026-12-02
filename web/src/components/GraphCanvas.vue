@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  computeNodeDimensions,
   runtimeEdgeProgress,
   runtimeNodeScales,
+  runtimePortal,
   useProjectsStore,
 } from '../composables/useProjectsStore'
 import {
@@ -51,6 +51,43 @@ let height = window.innerHeight
 let dpr = Math.min(window.devicePixelRatio || 1, 2)
 
 const zoomPercent = computed(() => Math.round(store.camera.zoom * 100))
+
+// --- Render on demand ---
+// The loop only repaints when something visible changed (state, camera, or a running animation),
+// so an idle editor costs almost nothing.
+let needsRender = true
+function invalidate(): void {
+  needsRender = true
+}
+
+// Cached reactive map of blocks in the active view that act as dive portals in presentations
+const portalLabels = computed<Record<string, string>>(() => {
+  const viewId = store.activeViewId.value
+  if (!viewId) return {}
+  const result: Record<string, string> = {}
+
+  const presentations =
+    store.isPresenting.value && store.activePresentation.value
+      ? [store.activePresentation.value]
+      : store.activePresentations.value
+
+  for (const pres of presentations) {
+    for (const frame of pres.frames) {
+      if (frame.viewId !== viewId || !frame.linkTo || result[frame.nodeId]) continue
+      const targetPres = store.activePresentations.value.find(
+        (p) => p.id === frame.linkTo!.presentationId
+      )
+      if (!targetPres) continue
+      const targetFrame = targetPres.frames.find((f) => f.id === frame.linkTo!.frameId)
+      const targetView = targetFrame
+        ? store.activeViews.value.find((v) => v.id === targetFrame.viewId)
+        : null
+      result[frame.nodeId] = targetView ? targetView.name : targetPres.name
+    }
+  }
+
+  return result
+})
 
 const editingNode = computed<FlowNode | null>(() => {
   if (!store.editingNodeId.value) return null
@@ -117,19 +154,14 @@ watch(
 
 function restoreOriginalDimsIfNeeded(): void {
   if (!editingOriginalDims) return
-  const node = store.activeNodes.value.find((n) => n.id === editingOriginalDims!.id)
-  if (node) {
-    node.width = editingOriginalDims.width
-    node.height = editingOriginalDims.height
-  }
+  const { id, width, height } = editingOriginalDims
+  store.restoreNodeDimensions(id, width, height)
 }
 
 function onEditorInput(): void {
   const node = editingNode.value
   if (!node) return
-  const dims = computeNodeDimensions(node.kind, editingText.value)
-  node.width = dims.width
-  node.height = dims.height
+  store.previewNodeDimensions(node.id, editingText.value)
 }
 
 function cancelEditing(): void {
@@ -162,8 +194,7 @@ function onEditorKeyDown(e: KeyboardEvent): void {
     e.preventDefault()
     const currentId = store.editingNodeId.value
     commitEditing()
-    const kind =
-      e.shiftKey || store.activeTool.value === 'decision' ? 'decision' : 'idea'
+    const kind = e.shiftKey || store.activeTool.value === 'decision' ? 'decision' : 'idea'
     store.branchNodeInDirection(currentId, dir, kind)
     return
   }
@@ -275,7 +306,19 @@ function findEdgeAt(worldX: number, worldY: number): FlowEdge | null {
   return best
 }
 
+function capturePointer(e: PointerEvent): void {
+  // Keep receiving move/up events even if the pointer is released over the toolbar or a modal;
+  // otherwise a drag or pan would stay "stuck" to the cursor.
+  try {
+    canvasRef.value?.setPointerCapture(e.pointerId)
+  } catch {
+    // Pointer already gone (e.g. synthetic events); nothing to capture.
+  }
+}
+
 function onPointerDown(e: PointerEvent): void {
+  if (e.button === 0 || e.button === 1) capturePointer(e)
+
   if (store.isPresenting.value) {
     if (e.button === 0) {
       const world = screenToWorld(e.clientX, e.clientY)
@@ -315,6 +358,9 @@ function onPointerDown(e: PointerEvent): void {
   pointerWorld.value = world
 
   if (store.activeTool.value === 'idea' || store.activeTool.value === 'decision') {
+    // The inline editor is focused right after this handler; without preventDefault the
+    // browser's mousedown default would move focus to <body>, blurring (and closing) it.
+    e.preventDefault()
     const kind = store.activeTool.value
     const node = store.addNode(kind, world.x, world.y)
     store.activeTool.value = 'select'
@@ -430,8 +476,7 @@ function onPointerMove(e: PointerEvent): void {
         store.recordHistory()
         dragHistoryRecorded = true
       }
-      node.x = world.x - dragOffset.x
-      node.y = world.y - dragOffset.y
+      store.moveNode(node.id, world.x - dragOffset.x, world.y - dragOffset.y)
     }
     return
   }
@@ -501,8 +546,12 @@ function onDoubleClick(e: MouseEvent): void {
   }
 
   const hitEdge = findEdgeAt(world.x, world.y)
-  if (hitEdge?.branch) {
-    store.toggleEdgeBranch(hitEdge.id)
+  if (hitEdge) {
+    if (hitEdge.branch) {
+      store.toggleEdgeBranch(hitEdge.id)
+    } else {
+      store.toggleEdgeBidirectional(hitEdge.id)
+    }
   }
 }
 
@@ -609,8 +658,7 @@ function onKeyDown(e: KeyboardEvent): void {
   // Ctrl + Arrows -> create connected Idea (or Decision if Shift or Decision tool active)
   if (mod && dir && store.selectedNodeId.value) {
     e.preventDefault()
-    const kind =
-      e.shiftKey || store.activeTool.value === 'decision' ? 'decision' : 'idea'
+    const kind = e.shiftKey || store.activeTool.value === 'decision' ? 'decision' : 'idea'
     store.branchNodeInDirection(store.selectedNodeId.value, dir, kind)
     return
   }
@@ -627,6 +675,9 @@ function onKeyDown(e: KeyboardEvent): void {
   } else if (key === 't' && !mod && store.selectedNodeId.value) {
     e.preventDefault()
     store.toggleNodeKind(store.selectedNodeId.value)
+  } else if (key === 'b' && !mod && store.selectedEdgeId.value) {
+    e.preventDefault()
+    store.toggleEdgeBidirectional(store.selectedEdgeId.value)
   } else if (e.key === 'Enter' && store.selectedNodeId.value) {
     e.preventDefault()
     store.editingNodeId.value = store.selectedNodeId.value
@@ -646,6 +697,7 @@ function onKeyDown(e: KeyboardEvent): void {
 function resizeCanvas(): void {
   const canvas = canvasRef.value
   if (!canvas) return
+  invalidate()
   width = window.innerWidth
   height = window.innerHeight
   dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -663,28 +715,110 @@ function tick(now: number): void {
   }
 
   if (cachedCtx) {
-    // 1. Camera lerp with epsilon snap (faster punch during portal dive)
+    // 1. Camera update: either pure object-zoom portal animation or standard smooth lerp
     const cam = store.camera
-    const lerp = store.viewTransition.value?.phase === 'diving' ? 0.22 : 0.16
-    if (Math.abs(cam.targetX - cam.x) > 0.05) {
-      cam.x += (cam.targetX - cam.x) * lerp
-    } else if (cam.x !== cam.targetX) {
-      cam.x = cam.targetX
-    }
+    const prevCam = { x: cam.x, y: cam.y, zoom: cam.zoom }
+    const portal = runtimePortal.current
+    if (portal) {
+      const elapsed = Math.max(0, now - portal.startTime)
+      const swapAt = portal.diveMs + portal.holdMs
+      const totalMs = swapAt + portal.emergeMs
 
-    if (Math.abs(cam.targetY - cam.y) > 0.05) {
-      cam.y += (cam.targetY - cam.y) * lerp
-    } else if (cam.y !== cam.targetY) {
-      cam.y = cam.targetY
-    }
+      // Smooth cognitive context title envelope: fades in near end of dive, holds through pause, dissolves as view emerges
+      const titleInStart = portal.diveMs * 0.68
+      const titleFullAt = portal.diveMs * 0.95
+      const titleFadeStart = swapAt + 60
+      const titleOutAt = swapAt + portal.emergeMs * 0.42
+      if (elapsed <= titleInStart || elapsed >= titleOutAt) {
+        portal.titleAlpha = 0
+      } else if (elapsed < titleFullAt) {
+        portal.titleAlpha = (elapsed - titleInStart) / (titleFullAt - titleInStart)
+      } else if (elapsed <= titleFadeStart) {
+        portal.titleAlpha = 1
+      } else {
+        portal.titleAlpha = 1 - (elapsed - titleFadeStart) / (titleOutAt - titleFadeStart)
+      }
+      const titleSpan = Math.max(1, titleOutAt - titleInStart)
+      const titleT = Math.max(0, Math.min(1, (elapsed - titleInStart) / titleSpan))
+      portal.titleScale = portal.direction === 'in' ? 0.95 + titleT * 0.09 : 1.04 - titleT * 0.08
 
-    if (Math.abs(cam.targetZoom - cam.zoom) > 0.0005) {
-      cam.zoom += (cam.targetZoom - cam.zoom) * lerp
-    } else if (cam.zoom !== cam.targetZoom) {
-      cam.zoom = cam.targetZoom
+      if (elapsed < portal.diveMs) {
+        // Beat 1: Deliberate zoom into the object (or panoramic pull-back when leaving)
+        const u = Math.min(1, elapsed / portal.diveMs)
+        portal.diveProgress = u
+
+        if (portal.direction === 'in') {
+          const ePos = 1 - Math.pow(1 - u, 2.6)
+          const eZoom = u * u * (3 - 2 * u)
+          cam.x = portal.startCam.x + (portal.divePoint.x - portal.startCam.x) * ePos
+          cam.y = portal.startCam.y + (portal.divePoint.y - portal.startCam.y) * ePos
+          cam.zoom = portal.startCam.zoom * Math.pow(9.5 / portal.startCam.zoom, eZoom)
+          portal.sceneAlpha = u < 0.64 ? 1 : Math.max(0, 1 - (u - 0.64) / 0.36)
+        } else {
+          const eIn = u * u * (3 - 2 * u)
+          cam.zoom = portal.startCam.zoom * Math.pow(0.46 / portal.startCam.zoom, eIn)
+          portal.sceneAlpha = Math.max(0, 1 - Math.pow(u, 1.3))
+        }
+      } else if (elapsed < swapAt) {
+        // Beat 2: Contemplative pause inside the dark space while reading the new context name
+        portal.diveProgress = 1
+        portal.sceneAlpha = 0
+      } else {
+        // Beat 3: Swap view and gently emerge onto the target block
+        if (!portal.swapped) {
+          portal.swapped = true
+          portal.performSwap()
+        }
+        const emergeElapsed = Math.max(0, elapsed - swapAt)
+        const v = Math.min(1, emergeElapsed / portal.emergeMs)
+        const eOut = 1 - Math.pow(1 - v, 3)
+
+        if (portal.direction === 'in') {
+          cam.x = portal.endCam.x
+          cam.y = portal.endCam.y
+          cam.zoom = 0.66 * Math.pow(portal.endCam.zoom / 0.66, eOut)
+          portal.sceneAlpha = Math.min(1, Math.max(0, (v - 0.12) / 0.68))
+        } else {
+          cam.x = portal.emergeOrigin.x + (portal.endCam.x - portal.emergeOrigin.x) * eOut
+          cam.y = portal.emergeOrigin.y + (portal.endCam.y - portal.emergeOrigin.y) * eOut
+          cam.zoom = 8.4 * Math.pow(portal.endCam.zoom / 8.4, eOut)
+          portal.sceneAlpha = Math.min(1, Math.max(0, (v - 0.1) / 0.65))
+        }
+
+        if (elapsed >= totalMs) {
+          cam.x = portal.endCam.x
+          cam.y = portal.endCam.y
+          cam.zoom = portal.endCam.zoom
+          cam.targetX = portal.endCam.x
+          cam.targetY = portal.endCam.y
+          cam.targetZoom = portal.endCam.zoom
+          store.finishPortalAnimation()
+        }
+      }
+    } else {
+      // Calmer, guided camera glide between blocks during presentation; snappy in edit/pan mode
+      const lerp = store.isPresenting.value && !isPanning.value ? 0.075 : 0.16
+      if (Math.abs(cam.targetX - cam.x) > 0.05) {
+        cam.x += (cam.targetX - cam.x) * lerp
+      } else if (cam.x !== cam.targetX) {
+        cam.x = cam.targetX
+      }
+
+      if (Math.abs(cam.targetY - cam.y) > 0.05) {
+        cam.y += (cam.targetY - cam.y) * lerp
+      } else if (cam.y !== cam.targetY) {
+        cam.y = cam.targetY
+      }
+
+      if (Math.abs(cam.targetZoom - cam.zoom) > 0.0005) {
+        cam.zoom += (cam.targetZoom - cam.zoom) * lerp
+      } else if (cam.zoom !== cam.targetZoom) {
+        cam.zoom = cam.targetZoom
+      }
     }
 
     // 2. Non-reactive runtime spring animations
+    const hadSpringAnimations = runtimeNodeScales.size > 0 || runtimeEdgeProgress.size > 0
     for (const [id, s] of runtimeNodeScales) {
       if (Math.abs(1 - s) > 0.004) {
         runtimeNodeScales.set(id, s + (1 - s) * 0.2)
@@ -700,6 +834,20 @@ function tick(now: number): void {
         runtimeEdgeProgress.delete(id)
       }
     }
+
+    const cameraMoved = cam.x !== prevCam.x || cam.y !== prevCam.y || cam.zoom !== prevCam.zoom
+    const shouldRender =
+      needsRender ||
+      cameraMoved ||
+      hadSpringAnimations ||
+      portal !== null ||
+      connectDraft.value !== null // the draft edge has an animated dash
+
+    if (!shouldRender) {
+      rafId = requestAnimationFrame(tick)
+      return
+    }
+    needsRender = false
 
     const placementPreview =
       !store.isPresenting.value &&
@@ -729,6 +877,7 @@ function tick(now: number): void {
       editingNodeId: store.editingNodeId.value,
       isPresenting: store.isPresenting.value,
       presentationNodeId: store.presentationNodeId.value,
+      portalLabels: portalLabels.value,
       placementPreview,
       connectPreview: connectDraft.value,
     })
@@ -740,12 +889,37 @@ function tick(now: number): void {
 
 function onVisibilityChange(): void {
   if (!document.hidden && !rafId) {
+    invalidate()
     rafId = requestAnimationFrame(tick)
   }
 }
 
+watch(
+  () => [
+    store.activeNodes.value,
+    store.activeEdges.value,
+    store.selectedNodeId.value,
+    store.selectedEdgeId.value,
+    store.editingNodeId.value,
+    store.isPresenting.value,
+    store.presentationNodeId.value,
+    store.activeTool.value,
+    portalLabels.value,
+    hoveredNodeId.value,
+    hoveredEdgeId.value,
+    hoveredPort.value,
+    pointerInside.value,
+    // The placement ghost follows the pointer only while a placement tool is active.
+    store.activeTool.value === 'select' ? null : pointerWorld.value,
+  ],
+  invalidate,
+  { deep: true }
+)
+
 onMounted(() => {
   resizeCanvas()
+  // Text metrics change once web fonts finish loading.
+  document.fonts?.ready.then(invalidate).catch(() => {})
   store.fitView(width, height)
   window.addEventListener('resize', resizeCanvas)
   window.addEventListener('keydown', onKeyDown)
@@ -771,6 +945,7 @@ onUnmounted(() => {
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
+      @lostpointercapture="onPointerUp"
       @pointerleave="onPointerLeave"
       @dblclick="onDoubleClick"
       @wheel.prevent="onWheel"
@@ -786,8 +961,8 @@ onUnmounted(() => {
         "
         class="empty-canvas-hint"
       >
-        Clique em <strong>Ideia</strong> (<kbd>R</kbd>) ou <strong>Decisão</strong> (<kbd>D</kbd>)
-        no topo e depois clique no canvas para começar
+        Click <strong>Idea</strong> (<kbd>R</kbd>) or <strong>Decision</strong> (<kbd>D</kbd>)
+        above, then click on the canvas to start
       </div>
     </Transition>
 
@@ -796,7 +971,7 @@ onUnmounted(() => {
       v-if="!store.isPresenting.value && store.activeNodes.value.length > 0"
       type="button"
       class="zoom-pill"
-      title="Centralizar e enquadrar a visão (0)"
+      title="Center and fit view (0)"
       @click="store.fitView()"
     >
       {{ zoomPercent }}%
@@ -818,7 +993,7 @@ onUnmounted(() => {
       class="long-text-hint"
       :style="editorHintStyle"
     >
-      Dica: use <strong>Notas</strong> abaixo para textos longos
+      Tip: use <strong>Notes</strong> below for longer explanations
     </div>
   </div>
 </template>

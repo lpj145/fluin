@@ -10,3 +10,11 @@
 # OS / Editor
 .DS_Store
 *.local
+
+# Test output
+/web/coverage
+
+# Local SQLite databases (backend)
+/backend/*.db
+/backend/*.db-shm
+/backend/*.db-wal

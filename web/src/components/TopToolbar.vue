@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useProjectsStore } from '../composables/useProjectsStore'
 
 const store = useProjectsStore()
@@ -12,10 +12,13 @@ const confirmingDelete = ref<'project' | 'view' | null>(null)
 const confirmingItemId = ref<string | null>(null)
 
 const toolbarRef = ref<HTMLElement | null>(null)
+const importInputRef = ref<HTMLInputElement | null>(null)
+const importError = ref<string | null>(null)
 const projectInputRef = ref<HTMLInputElement | null>(null)
 const viewInputRef = ref<HTMLInputElement | null>(null)
 
 function resetTransientUi(): void {
+  importError.value = null
   renaming.value = null
   confirmingDelete.value = null
   confirmingItemId.value = null
@@ -150,6 +153,54 @@ function openPresentations(): void {
   store.isPresentationManagerOpen.value = true
 }
 
+const syncLabels = {
+  idle: { text: '', title: '' },
+  'local-only': {
+    text: 'Local',
+    title: 'No server connected — changes are saved in this browser only. Click to retry.',
+  },
+  syncing: { text: 'Syncing…', title: 'Syncing with the server…' },
+  synced: { text: 'Synced', title: 'All changes are saved on the server. Click to sync now.' },
+  error: { text: 'Sync error', title: 'Sync failed — click to retry.' },
+} as const
+
+const syncLabel = computed(() => syncLabels[store.syncStatus.value])
+
+function fileSafeName(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'project'
+}
+
+function handleExportProject(): void {
+  const project = store.activeProject.value
+  const json = store.exportActiveProject()
+  if (!project || !json) return
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${fileSafeName(project.name)}.fluin.json`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+async function handleImportFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    store.importProjects(await file.text())
+    resetTransientUi()
+    store.openTopMenu.value = null
+  } catch (err) {
+    importError.value = err instanceof Error ? err.message : 'Could not import this file.'
+  }
+}
+
 function onClickOutside(event: MouseEvent): void {
   if (!store.openTopMenu.value) return
   const target = event.target as Node | null
@@ -173,6 +224,29 @@ onUnmounted(() => {
     <div class="brand">
       <span class="brand-dot" />
       <span class="brand-name">Fluin</span>
+      <button
+        v-if="store.syncStatus.value !== 'idle'"
+        type="button"
+        class="sync-pill"
+        :class="store.syncStatus.value"
+        :title="syncLabel.title"
+        :aria-label="syncLabel.title"
+        @click="store.syncNow()"
+      >
+        <span class="sync-dot" />
+        <span>{{ syncLabel.text }}</span>
+      </button>
+      <button
+        v-if="store.syncStatus.value === 'synced' || store.syncStatus.value === 'syncing'"
+        type="button"
+        class="sync-pill follow-pill"
+        :class="{ on: store.followAgent.value }"
+        :aria-pressed="store.followAgent.value"
+        title="Follow: jump to what an agent (MCP) is editing"
+        @click="store.followAgent.value = !store.followAgent.value"
+      >
+        Follow
+      </button>
     </div>
 
     <div class="divider" />
@@ -186,11 +260,11 @@ onUnmounted(() => {
           :class="{ open: store.openTopMenu.value === 'project' }"
           :aria-expanded="store.openTopMenu.value === 'project'"
           aria-haspopup="listbox"
-          title="Trocar, criar ou gerenciar projetos"
+          title="Switch, create, or manage projects"
           @click="toggleMenu('project')"
         >
           <span class="trigger-label">
-            {{ store.activeProject.value?.name ?? 'Projeto' }}
+            {{ store.activeProject.value?.name ?? 'Project' }}
           </span>
           <svg
             viewBox="0 0 24 24"
@@ -203,17 +277,17 @@ onUnmounted(() => {
 
         <Transition name="menu">
           <div v-if="store.openTopMenu.value === 'project'" class="dropdown-menu" role="listbox">
-            <div class="menu-caption">Projetos</div>
+            <div class="menu-caption">Projects</div>
             <form class="create-form" @submit.prevent="handleCreateProject">
               <input
                 ref="projectInputRef"
                 v-model="newProjectName"
                 type="text"
                 class="create-input"
-                placeholder="Novo projeto..."
+                placeholder="New project..."
                 maxlength="48"
               />
-              <button type="submit" class="create-btn" title="Criar projeto">+</button>
+              <button type="submit" class="create-btn" title="Create project">+</button>
             </form>
 
             <div class="menu-divider" />
@@ -245,7 +319,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="icon-action"
-                  title="Renomear projeto"
+                  title="Rename project"
                   @click.stop="startRename('project', project.id, project.name)"
                 >
                   <svg viewBox="0 0 24 24" class="small-icon">
@@ -258,8 +332,8 @@ onUnmounted(() => {
                   :class="{ confirming: confirmingItemId === project.id }"
                   :title="
                     confirmingItemId === project.id
-                      ? 'Clique novamente para apagar o projeto'
-                      : 'Apagar projeto'
+                      ? 'Click again to delete project'
+                      : 'Delete project'
                   "
                   @click.stop="handleRemoveProject(project.id)"
                 >
@@ -271,7 +345,42 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <p v-else class="empty-state">Nenhum projeto criado.</p>
+            <p v-else class="empty-state">No projects created yet.</p>
+
+            <div class="menu-divider" />
+            <div class="file-actions">
+              <button
+                type="button"
+                class="menu-file-btn"
+                :disabled="!store.activeProject.value"
+                title="Download the current project as a .json file"
+                @click="handleExportProject"
+              >
+                <svg viewBox="0 0 24 24" class="small-icon">
+                  <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+                </svg>
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                class="menu-file-btn"
+                title="Add projects from an exported .json file"
+                @click="importInputRef?.click()"
+              >
+                <svg viewBox="0 0 24 24" class="small-icon">
+                  <path d="M12 15V4M7 9l5-5 5 5M5 20h14" />
+                </svg>
+                <span>Import</span>
+              </button>
+              <input
+                ref="importInputRef"
+                type="file"
+                accept="application/json,.json"
+                class="hidden-file-input"
+                @change="handleImportFile"
+              />
+            </div>
+            <p v-if="importError" class="menu-error" role="alert">{{ importError }}</p>
 
             <template v-if="store.activeProject.value">
               <div class="menu-divider" />
@@ -287,8 +396,8 @@ onUnmounted(() => {
                 <span>
                   {{
                     confirmingDelete === 'project'
-                      ? 'Clique novamente para confirmar'
-                      : 'Apagar projeto atual'
+                      ? 'Click again to confirm'
+                      : 'Delete current project'
                   }}
                 </span>
               </button>
@@ -306,12 +415,12 @@ onUnmounted(() => {
           :class="{ open: store.openTopMenu.value === 'view' }"
           :aria-expanded="store.openTopMenu.value === 'view'"
           aria-haspopup="listbox"
-          title="Trocar, criar ou duplicar visão do projeto"
+          title="Switch, create, or duplicate project views"
           @click="toggleMenu('view')"
         >
           <span class="view-badge-dot" />
           <span class="trigger-label">
-            {{ store.activeView.value?.name ?? 'Nova view' }}
+            {{ store.activeView.value?.name ?? 'New view' }}
           </span>
           <svg
             viewBox="0 0 24 24"
@@ -324,17 +433,17 @@ onUnmounted(() => {
 
         <Transition name="menu">
           <div v-if="store.openTopMenu.value === 'view'" class="dropdown-menu" role="listbox">
-            <div class="menu-caption">Views do projeto</div>
+            <div class="menu-caption">Project views</div>
             <form class="create-form" @submit.prevent="handleCreateView">
               <input
                 ref="viewInputRef"
                 v-model="newViewName"
                 type="text"
                 class="create-input"
-                placeholder="Ex: Cliente, Dev, Produto..."
+                placeholder="e.g. Client, Dev, Product..."
                 maxlength="40"
               />
-              <button type="submit" class="create-btn" title="Criar view">+</button>
+              <button type="submit" class="create-btn" title="Create view">+</button>
             </form>
 
             <div class="menu-divider" />
@@ -369,7 +478,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="icon-action"
-                  title="Renomear view"
+                  title="Rename view"
                   @click.stop="startRename('view', view.id, view.name)"
                 >
                   <svg viewBox="0 0 24 24" class="small-icon">
@@ -379,7 +488,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="icon-action"
-                  title="Duplicar view como base"
+                  title="Duplicate view as template"
                   @click.stop="handleDuplicateView(view.id)"
                 >
                   <svg viewBox="0 0 24 24" class="small-icon">
@@ -392,9 +501,7 @@ onUnmounted(() => {
                   class="icon-action danger"
                   :class="{ confirming: confirmingItemId === view.id }"
                   :title="
-                    confirmingItemId === view.id
-                      ? 'Clique novamente para apagar a view'
-                      : 'Apagar view'
+                    confirmingItemId === view.id ? 'Click again to delete view' : 'Delete view'
                   "
                   @click.stop="handleRemoveView(view.id)"
                 >
@@ -406,7 +513,7 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <p v-else class="empty-state">Nenhuma view neste projeto.</p>
+            <p v-else class="empty-state">No views in this project.</p>
 
             <template v-if="store.activeView.value">
               <div class="menu-divider" />
@@ -421,9 +528,7 @@ onUnmounted(() => {
                 </svg>
                 <span>
                   {{
-                    confirmingDelete === 'view'
-                      ? 'Clique novamente para confirmar'
-                      : 'Apagar view atual'
+                    confirmingDelete === 'view' ? 'Click again to confirm' : 'Delete current view'
                   }}
                 </span>
               </button>
@@ -440,25 +545,25 @@ onUnmounted(() => {
       <button
         class="action-btn idea"
         :class="{ active: store.activeTool.value === 'idea' }"
-        title="Selecionar Ideia e clicar no canvas para posicionar (R)"
+        title="Select Idea tool and click on canvas to place (R)"
         @click="handleSelectIdeaTool"
       >
         <svg viewBox="0 0 24 24" class="icon">
           <rect x="3" y="6" width="18" height="12" rx="3" />
         </svg>
-        <span>Ideia</span>
+        <span>Idea</span>
       </button>
 
       <button
         class="action-btn decision"
         :class="{ active: store.activeTool.value === 'decision' }"
-        title="Selecionar Decisão e clicar no canvas para posicionar (D)"
+        title="Select Decision tool and click on canvas to place (D)"
         @click="handleSelectDecisionTool"
       >
         <svg viewBox="0 0 24 24" class="icon">
           <path d="M12 3l9 9-9 9-9-9 9-9z" />
         </svg>
-        <span>Decisão</span>
+        <span>Decision</span>
       </button>
     </div>
 
@@ -468,13 +573,13 @@ onUnmounted(() => {
     <button
       type="button"
       class="action-btn present"
-      title="Criar, editar e rodar apresentações do projeto (P)"
+      title="Create, edit, and play project presentations (P)"
       @click="openPresentations"
     >
       <svg viewBox="0 0 24 24" class="icon">
         <polygon points="6 4 20 12 6 20 6 4" />
       </svg>
-      <span>Apresentações</span>
+      <span>Presentations</span>
       <span v-if="store.activePresentations.value.length > 0" class="count-badge">
         {{ store.activePresentations.value.length }}
       </span>
@@ -484,10 +589,10 @@ onUnmounted(() => {
     <button
       type="button"
       class="help-link"
-      title="Ver teclas de atalho (?)"
+      title="View keyboard shortcuts (?)"
       @click="store.isHelpOpen.value = true"
     >
-      Ajuda
+      Help
     </button>
   </header>
 </template>
@@ -535,6 +640,69 @@ onUnmounted(() => {
   font-size: 14px;
   letter-spacing: 0.02em;
   color: #f8fafc;
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(148, 163, 184, 0.06);
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sync-pill:hover {
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+.sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.sync-pill.synced .sync-dot {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.8);
+}
+
+.sync-pill.syncing .sync-dot {
+  background: #38bdf8;
+  animation: sync-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.follow-pill.on {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.5);
+  background: rgba(167, 139, 250, 0.12);
+}
+
+.sync-pill.error {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.4);
+}
+
+.sync-pill.error .sync-dot {
+  background: #fb7185;
+}
+
+@keyframes sync-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .divider {
@@ -721,7 +889,9 @@ onUnmounted(() => {
   color: #cbd5e1;
   font-size: 13px;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
 }
 
 .menu-item:hover {
@@ -854,6 +1024,52 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
+.file-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.menu-file-btn {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(148, 163, 184, 0.06);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.menu-file-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+}
+
+.menu-file-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.menu-error {
+  margin: 8px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #fda4af;
+}
+
 .small-icon {
   width: 14px;
   height: 14px;
@@ -957,7 +1173,9 @@ onUnmounted(() => {
   padding: 6px 8px;
   border-radius: 8px;
   cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .help-link:hover {
@@ -967,7 +1185,9 @@ onUnmounted(() => {
 
 .menu-enter-active,
 .menu-leave-active {
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
 }
 
 .menu-enter-from,
